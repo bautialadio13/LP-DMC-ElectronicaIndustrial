@@ -1,0 +1,34 @@
+# Archivos generados por MATLAB/Simulink
+*.asv
+*.autosave
+*.m~
+*.slxc
+slprj/
+*.mex*
+*.fig
+
+# Archivos temporales de Windows
+Thumbs.db
+desktop.ini
+
+# Archivos de caché
+*.cache
+
+# Archivos de log
+*.log
+
+# Archivos de backup
+*~
+*.bak
+*.swp
+
+# Resultados de simulación (opcional, comentar si quieres guardarlos)
+# *.mat
+
+# Archivos de compilación
+*.o
+*.obj
+*.exe
+*.dll
+*.so
+*.dylib

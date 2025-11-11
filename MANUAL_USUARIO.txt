@@ -1,0 +1,632 @@
+# ============================================================================
+# MANUAL DEL USUARIO - SIMULADOR DMC-LP PARA CALCINADORA DE YESO
+# ============================================================================
+# Sistema de Control Predictivo con Optimización por Programación Lineal
+# Versión: 1.0
+# Fecha: Noviembre 2025
+# ============================================================================
+
+## ÍNDICE
+1. Introducción
+2. Descripción del Sistema
+3. Estructura del Simulador
+4. Pasos para Ejecutar la Simulación
+5. Configuración de Parámetros
+6. Interpretación de Resultados
+7. Troubleshooting
+8. Referencias
+
+# ============================================================================
+# 1. INTRODUCCIÓN
+# ============================================================================
+
+Este simulador implementa un controlador DMC (Dynamic Matrix Control) con 
+optimización de estado estacionario mediante programación lineal (LP) para 
+una calcinadora de yeso.
+
+CARACTERÍSTICAS PRINCIPALES:
+- Control predictivo multivariable (2 salidas, 1 entrada manipulada, 2 perturbaciones)
+- Optimización económica en capa superior (LP)
+- Horizonte de predicción: Hp = 200 pasos
+- Horizonte de control: Hc = 10 pasos
+- Tiempo de muestreo: Ts = 3 segundos
+
+VARIABLES DEL PROCESO:
+- Y1: Temperatura de salida del horno (°C)
+- Y2: Contenido de humedad del producto (%)
+- U: Flujo de combustible (%)
+- D1, D2: Perturbaciones medibles (flujo de alimentación, temperatura ambiente)
+
+# ============================================================================
+# 2. DESCRIPCIÓN DEL SISTEMA
+# ============================================================================
+
+ARQUITECTURA DEL CONTROL:
+
+    Setpoint → [LP-OPTIMIZER] → Targets → [DMC] → U → [PROCESO] → Y
+                     ↑                      ↑              ↓
+                     └──────────────────────┴──── feedback
+
+BLOQUES PRINCIPALES:
+
+1. PREDICTOR (S-function: oploop_pred_5b)
+   - Genera predicciones de lazo abierto desde k+1 hasta k+N-1
+   - Usa modelo dinámico identificado (coeficientes de respuesta al escalón)
+   - Incorpora información de feedback para corregir predicciones
+   - ENTRADAS: y(k), d(k), u(k-1)
+   - SALIDAS: Perfil de predicción Y(k+1|k)...Y(k+N-1|k), error de predicción
+
+2. LP MODULE (S-function: LP_module_3)
+   - Optimización económica en estado estacionario
+   - Maximiza beneficio considerando precios y costos
+   - Respeta límites de proceso y restricciones operativas
+   - ENTRADAS: Y(k+N-2), Y(k+N-1), u(k-1)
+   - SALIDAS: Y_targets (óptimos económicos), U_targets
+   
+   Función objetivo:
+   max: beneficio(Y) - costo(U)
+   s.a: límites operativos, balance de materia, dinámica residual
+
+3. DMC CONTROLLER (S-function: dmc_ontroller_3)
+   - Control predictivo dinámico
+   - Minimiza error cuadrático entre predicciones y targets
+   - Penaliza movimientos excesivos de las manipuladas
+   - ENTRADAS: Predicciones, Y_targets, U_targets
+   - SALIDAS: u(k) (acción de control)
+   
+   Función objetivo:
+   min: Σ||Y_pred - Y_target||² + λ||ΔU||² + ε||U - U_target||²
+
+4. PROCESO CONTINUO
+   - Modelo dinámico del horno calcinador
+   - 4 funciones de transferencia discretas:
+     * U → Y1 (dinámica principal de temperatura)
+     * U → Y2 (efecto en humedad)
+     * D1 → Y1, D2 → Y2 (perturbaciones diagonales)
+     * D1 → Y2, D2 → Y1 (efectos cruzados)
+
+# ============================================================================
+# 3. ESTRUCTURA DEL SIMULADOR
+# ============================================================================
+
+ARCHIVOS PRINCIPALES:
+
+A. SCRIPTS DE MATLAB:
+   
+   ModeladoCalcinadoYeso.m
+   - Genera el modelo DMC a partir de funciones de transferencia
+   - Crea matrices de convención (A, M, Ahp, An1, An2, etc.)
+   - Guarda modelo_2y1u1d.mat con todas las variables
+   - EJECUTAR PRIMERO si cambias parámetros del proceso
+   
+   iniciar_simulacion.m
+   - Script de inicio rápido
+   - Carga variables al workspace
+   - Abre el modelo Simulink
+   - Verifica que todo esté correcto
+   - EJECUTAR ANTES de cada simulación
+   
+   arreglar_LP.m
+   - Diagnóstico de problemas de factibilidad del LP
+   - Sugiere parámetros más permisivos
+   - Usa si aparece "No feasible solution"
+
+B. S-FUNCTIONS (bloques de Simulink):
+   
+   oploop_pred_5b.m
+   - Predictor de lazo abierto con corrección de feedback
+   - Implementa filtro de Kalman para dinámica residual
+   
+   LP_module_3.m
+   - Módulo de optimización LP
+   - Usa linprog de MATLAB
+   - Maneja salidas tipo rampa y estables
+   
+   dmc_ontroller_3.m
+   - Controlador DMC
+   - Solución por mínimos cuadrados
+   - Horizonte móvil
+
+C. DATOS:
+   
+   modelo_2y1u1d.mat
+   - Contiene todas las matrices del modelo DMC
+   - Variables: ny, nu, nd, Ts, N, Hp, Hc
+   - Matrices: A, Ad, M, Ar, Ahp, An1, An2
+   - Sistemas LTI: G_u2y, G_d2y
+
+D. MODELO SIMULINK:
+   
+   CalcinadoraYesoSimu.slx
+   - Diagrama de bloques completo
+   - Incluye proceso, control, perturbaciones
+   - Configurado para Fixed-step discrete, Ts=3s
+
+# ============================================================================
+# 4. PASOS PARA EJECUTAR LA SIMULACIÓN
+# ============================================================================
+
+PROCEDIMIENTO ESTÁNDAR:
+
+Paso 1: Preparar el Workspace
+------------------------------
+En MATLAB, ejecuta:
+
+>> cd 'C:\Users\PC\OneDrive\Desktop\Simulador LP-DMC\YesoSimu'
+>> iniciar_simulacion
+
+Esto hace automáticamente:
+- Carga modelo_2y1u1d.mat
+- Abre CalcinadoraYesoSimu.slx
+- Verifica S-functions
+- Muestra variables cargadas
+
+Paso 2: Verificar Configuración
+--------------------------------
+En la ventana de Simulink:
+- Menú: Simulation → Model Configuration Parameters
+- Verificar:
+  ✓ Solver: Fixed-step discrete
+  ✓ Fixed-step size: 3
+  ✓ Stop time: 3000 (50 minutos de simulación)
+
+Paso 3: Revisar Parámetros del LP (IMPORTANTE)
+-----------------------------------------------
+Hacer doble clic en el bloque "LP module" y verificar:
+
+Parameters: [100; 0], [1], [100; 10], [500; 200; 100; 20], [10], 'modelo_2y1u1d.mat'
+
+Significado:
+  [100; 0]    → benCV_lp: Beneficio de Y1=100, Y2=0 ($/unidad)
+  [1]         → costMV_lp: Costo de U=1 ($/unidad)
+  [100; 10]   → limit_u: U entre 10% y 100%
+  [500; 200; 100; 20] → limit_y: límites Y1 y Y2
+  [10]        → limit_Du: cambio máximo de U por paso = ±10%
+
+Paso 4: Configurar Perturbaciones
+----------------------------------
+En los bloques "Randm1" y "Randm2":
+- Mean: 0 (sin sesgo)
+- Variance: 0.01 (perturbaciones pequeñas)
+- Sample time: 3
+
+Para perturbaciones más grandes: aumentar Variance a 0.05 o 0.1
+
+Paso 5: Ejecutar la Simulación
+-------------------------------
+- Click en el botón RUN (▶) en la barra de herramientas
+- Observar en tiempo real:
+  * Scope_Y: gráfica de salidas Y1 y Y2
+  * Displays: valores actuales de y(k), u(k), targets
+  
+- Duración aproximada: 1-2 minutos
+- Barra de progreso muestra avance
+
+Paso 6: Analizar Resultados
+----------------------------
+Al finalizar, en el workspace de MATLAB aparecen:
+
+>> salidas        % Timeseries con Y1(t) y Y2(t)
+>> manipuladas    % Timeseries con U(t)
+
+También se genera automáticamente:
+- Figura: Costo del LP vs tiempo (si flag=9 se ejecuta)
+
+# ============================================================================
+# 5. CONFIGURACIÓN DE PARÁMETROS
+# ============================================================================
+
+5.1 PARÁMETROS DEL PREDICTOR
+-----------------------------
+En bloque PREDICTOR, parámetros:
+  'modelo_2y1u1d.mat', [0.5; 0.5]
+
+[0.5; 0.5] = Factores de rotación Rf para Y1 y Y2
+- Valores entre 0 y 1
+- 0 = sin dinámica residual (modelo perfecto)
+- 1 = máxima corrección por feedback
+- RECOMENDADO: 0.5 para balance entre modelo y mediciones
+
+Para cambiar: ajustar dato_rf en ModeladoCalcinadoYeso.m línea ~50
+
+5.2 PARÁMETROS DEL LP MODULE
+-----------------------------
+Parámetros en orden:
+1. benCV_lp = [precio_Y1; precio_Y2]
+   - Valores económicos de las salidas
+   - Unidades: $/unidad
+   - Y1 > 0 si queremos maximizar temperatura
+   - Y2 puede ser negativa si queremos minimizar humedad
+
+2. costMV_lp = [costo_U]
+   - Costo de usar combustible
+   - Unidades: $/unidad
+   - Mayor valor → ahorra combustible
+
+3. limit_u = [U_max; U_min]
+   - Límites operativos de la manipulada
+   - U_min > 0 para mantener llama encendida
+   - Típico: [100; 10] o [100; 20]
+
+4. limit_y = [Y1_max; Y2_max; Y1_min; Y2_min]
+   - Límites de seguridad y calidad
+   - Y1: temperatura máxima/mínima permitida
+   - Y2: humedad máxima/mínima aceptable
+   - IMPORTANTE: rangos amplios para factibilidad
+
+5. limit_Du = [max_change]
+   - Tasa de cambio máxima de U por paso
+   - Protege actuadores y estabilidad
+   - Típico: [5] a [15]
+   - Mayor valor = respuesta más rápida pero agresiva
+
+EJEMPLO - Operación conservadora (ahorro de energía):
+  [100; 50], [2], [90; 15], [450; 180; 150; 30], [8], 'modelo_2y1u1d.mat'
+
+EJEMPLO - Operación agresiva (máxima producción):
+  [200; 0], [0.5], [100; 5], [500; 200; 100; 20], [15], 'modelo_2y1u1d.mat'
+
+5.3 PARÁMETROS DEL DMC CONTROLLER
+----------------------------------
+Parámetros en orden:
+1. weights_y = [peso_Y1; peso_Y2]
+   - Peso en función objetivo para cada salida
+   - Mayor valor = más importante mantener en target
+   - Típico: [1; 1] (igual importancia)
+
+2. weights_u = [peso_U]
+   - Penalización por usar la manipulada
+   - Menor valor = control más agresivo
+   - Típico: [0.1] a [1]
+
+3. eqce_Du = [epsilon]
+   - Penalización de movimientos (move suppression)
+   - Típico: [1e-6] a [1e-4]
+   - Mayor valor = suaviza control
+
+4. ramp_sp = [setpoint_Y1]
+   - Setpoint para salidas tipo rampa
+   - Solo usado si Ar(1,1)=1
+   - Típico: [360] para temperatura
+
+5. ramprate = [tasa_rampa]
+   - Velocidad de seguimiento de rampa
+   - 0 = ignora SP externo
+   - 1 = sigue SP instantáneamente
+   - Típico: [0.1] a [0.3]
+
+6. limits_y = mismo que en LP
+   - Límites para restricciones duras
+
+EJEMPLO - Control conservador (suave):
+  [1; 1], [1], [1e-4], [360], [0.1], [500; 200; 100; 20], 'modelo_2y1u1d.mat'
+
+EJEMPLO - Control agresivo (rápido):
+  [5; 5], [0.01], [1e-6], [360], [0.5], [500; 200; 100; 20], 'modelo_2y1u1d.mat'
+
+5.4 PARÁMETROS DEL PROCESO
+---------------------------
+Para cambiar la dinámica del proceso, editar ModeladoCalcinadoYeso.m:
+
+% Líneas 21-28: Modelos U→Y
+Gp11 = tf(K11, [tau11 1], 'InputDelay', L11);  % U → Y1
+Gp21 = tf(K21, [tau21 1], 'InputDelay', L21);  % U → Y2
+
+% Líneas 30-34: Modelos D→Y (2x2)
+Gpd11 = tf(Kd11, [tau_d11 1], 'InputDelay', Ld11);  % D1 → Y1
+Gpd12 = tf(Kd12, [tau_d12 1], 'InputDelay', Ld12);  % D1 → Y2
+Gpd21 = tf(Kd21, [tau_d21 1], 'InputDelay', Ld21);  % D2 → Y1
+Gpd22 = tf(Kd22, [tau_d22 1], 'InputDelay', Ld22);  % D2 → Y2
+
+Parámetros:
+- K = ganancia estática
+- tau = constante de tiempo (segundos)
+- L = retardo puro (segundos)
+
+Después de modificar, ejecutar:
+>> ModeladoCalcinadoYeso
+>> iniciar_simulacion
+
+# ============================================================================
+# 6. INTERPRETACIÓN DE RESULTADOS
+# ============================================================================
+
+6.1 VISUALIZACIÓN EN TIEMPO REAL
+---------------------------------
+Durante la simulación, observar:
+
+SCOPE "Scope_Y":
+- Canal 1 (amarillo): Y1 - Temperatura
+- Canal 2 (azul): Y2 - Humedad
+- Verificar que no excedan límites
+- Buscar oscilaciones o inestabilidad
+
+DISPLAYS:
+- y(k): valores actuales de salidas
+- u(k-1): valor actual de manipulada
+- Y targets: objetivos económicos del LP
+- U targets: setpoint óptimo para combustible
+- ep(k): error de predicción (debe ser pequeño)
+
+6.2 ANÁLISIS POST-SIMULACIÓN
+-----------------------------
+En MATLAB, después de la simulación:
+
+% Graficar salidas
+figure;
+subplot(2,1,1);
+plot(salidas);
+ylabel('Y1 - Temperatura [°C]');
+grid on;
+legend('Y1');
+
+subplot(2,1,2);
+plot(salidas);
+ylabel('Y2 - Humedad [%]');
+xlabel('Tiempo [s]');
+grid on;
+legend('Y2');
+
+% Graficar manipulada
+figure;
+plot(manipuladas);
+ylabel('U - Flujo combustible [%]');
+xlabel('Tiempo [s]');
+grid on;
+title('Acción de Control');
+
+% Estadísticas
+fprintf('Y1: Media=%.2f, Std=%.2f\n', mean(salidas.Data(:,1)), std(salidas.Data(:,1)));
+fprintf('Y2: Media=%.2f, Std=%.2f\n', mean(salidas.Data(:,2)), std(salidas.Data(:,2)));
+fprintf('U:  Media=%.2f, Std=%.2f\n', mean(manipuladas.Data), std(manipuladas.Data));
+
+% Variabilidad de control (suavidad)
+delta_U = diff(manipuladas.Data);
+fprintf('Cambio promedio U: %.3f\n', mean(abs(delta_U)));
+fprintf('Cambio máximo U: %.3f\n', max(abs(delta_U)));
+
+6.3 MÉTRICAS DE DESEMPEÑO
+--------------------------
+MÉTRICAS RECOMENDADAS:
+
+1. ISE (Integral Square Error) - Error acumulado
+   ISE_Y1 = sum((Y1 - Y1_target).^2) * Ts
+
+2. IAE (Integral Absolute Error)
+   IAE_Y1 = sum(abs(Y1 - Y1_target)) * Ts
+
+3. TV (Total Variation) - Suavidad de control
+   TV_U = sum(abs(diff(U)))
+
+4. Tiempo en límites
+   violaciones = sum(Y1 > Y1_max | Y1 < Y1_min)
+
+5. Costo económico total
+   costo_total = sum(costo_U * U - beneficio_Y1 * Y1) * Ts
+
+Código para calcular:
+% Asumiendo targets constantes
+Y1_target = 350;
+Y1 = salidas.Data(:,1);
+U = manipuladas.Data;
+Ts = 3;
+
+ISE = sum((Y1 - Y1_target).^2) * Ts;
+IAE = sum(abs(Y1 - Y1_target)) * Ts;
+TV = sum(abs(diff(U)));
+
+fprintf('ISE = %.2f\n', ISE);
+fprintf('IAE = %.2f\n', IAE);
+fprintf('TV = %.2f\n', TV);
+
+6.4 DIAGNÓSTICO DE PROBLEMAS
+-----------------------------
+SÍNTOMA: Oscilaciones persistentes
+CAUSA: Sintonía muy agresiva
+SOLUCIÓN: 
+  - Aumentar weights_u en DMC (ej: 0.1 → 1)
+  - Aumentar eqce_Du (ej: 1e-6 → 1e-4)
+  - Disminuir limit_Du (ej: 10 → 5)
+
+SÍNTOMA: Control muy lento, no alcanza targets
+CAUSA: Sintonía muy conservadora
+SOLUCIÓN:
+  - Disminuir weights_u (ej: 1 → 0.1)
+  - Aumentar limit_Du (ej: 5 → 10)
+  - Aumentar weights_y (ej: 1 → 5)
+
+SÍNTOMA: "No feasible solution" repetido
+CAUSA: Restricciones del LP muy estrictas
+SOLUCIÓN:
+  - Ampliar limit_y (ej: [400;100;200;50] → [500;200;100;20])
+  - Ampliar limit_u (ej: [100;0] → [100;10])
+  - Aumentar limit_Du (ej: 5 → 10)
+
+SÍNTOMA: Saturación en límites de U
+CAUSA: Targets muy ambiciosos o perturbaciones grandes
+SOLUCIÓN:
+  - Ajustar benCV_lp (reducir precios)
+  - Aumentar costMV_lp (penalizar más el uso de U)
+  - Revisar que perturbaciones no sean excesivas
+
+# ============================================================================
+# 7. EXPERIMENTOS RECOMENDADOS
+# ============================================================================
+
+EXPERIMENTO 1: Rechazo de Perturbaciones
+-----------------------------------------
+Objetivo: Evaluar capacidad de rechazar disturbios
+
+1. Configurar perturbaciones moderadas:
+   Randm1, Randm2: Variance = 0.05
+   
+2. Ejecutar simulación normal (3000s)
+
+3. Analizar:
+   - Desviación máxima de Y respecto a targets
+   - Tiempo de recuperación
+   - Esfuerzo de control (variación de U)
+
+EXPERIMENTO 2: Cambio de Setpoint
+----------------------------------
+Objetivo: Ver respuesta a cambio de objetivo
+
+1. Modificar ramp_sp en DMC:
+   De [360] a [380] (aumento de 20°C)
+   
+2. Aumentar ramprate para seguimiento más rápido:
+   De [0.1] a [0.3]
+   
+3. Ejecutar y observar:
+   - Tiempo de establecimiento
+   - Sobrepaso
+   - Suavidad de la transición
+
+EXPERIMENTO 3: Optimización Económica
+--------------------------------------
+Objetivo: Comparar diferentes estrategias económicas
+
+Escenario A - Producción máxima:
+  benCV_lp = [200; 0], costMV_lp = [0.5]
+  
+Escenario B - Ahorro de energía:
+  benCV_lp = [100; 50], costMV_lp = [3]
+
+Comparar:
+- Promedio de U (consumo de combustible)
+- Nivel alcanzado de Y1 (producción)
+- Costo económico total = beneficio(Y) - costo(U)
+
+EXPERIMENTO 4: Cambio de Dinámica
+----------------------------------
+Objetivo: Probar robustez ante cambio de proceso
+
+1. En ModeladoCalcinadoYeso.m, aumentar retardos:
+   L11 = 10 (era 7)
+   L21 = 60 (era 44)
+   
+2. Regenerar modelo:
+   >> ModeladoCalcinadoYeso
+   
+3. Ejecutar sin cambiar parámetros del DMC
+   
+4. Analizar degradación del desempeño
+
+EXPERIMENTO 5: Restricciones Activas
+-------------------------------------
+Objetivo: Ver comportamiento en límites
+
+1. Ajustar límites más estrictos:
+   limit_y = [380; 120; 250; 60]
+   
+2. Aumentar perturbaciones:
+   Variance = 0.1
+   
+3. Observar:
+   - Frecuencia de violación de límites
+   - Cómo el LP ajusta targets
+   - Factibilidad del problema
+
+# ============================================================================
+# 8. TROUBLESHOOTING
+# ============================================================================
+
+PROBLEMA: Error "modelo_2y1u1d.mat not found"
+----------------------------------------------
+SOLUCIÓN:
+>> cd 'C:\Users\PC\OneDrive\Desktop\Simulador LP-DMC\YesoSimu'
+>> ModeladoCalcinadoYeso
+
+PROBLEMA: Error "S-function not found"
+---------------------------------------
+SOLUCIÓN:
+>> addpath('C:\Users\PC\OneDrive\Desktop\Simulador LP-DMC\YesoSimu')
+>> rehash toolboxcache
+
+PROBLEMA: Simulación muy lenta
+-------------------------------
+CAUSAS:
+1. Hp muy grande (N=515)
+2. Múltiples llamadas a linprog
+3. Computadora lenta
+
+SOLUCIONES:
+- Reducir StopTime a 1000
+- En ModeladoCalcinadoYeso.m, reducir Hp a 100
+- Cerrar otros programas
+
+PROBLEMA: Error de dimensiones en LTI System
+---------------------------------------------
+SOLUCIÓN:
+- Verificar que G_u2y sea 2x1 y G_d2y sea 2x2
+- Ejecutar: >> load modelo_2y1u1d.mat; size(G_d2y)
+- Debe mostrar: "2 outputs and 2 inputs"
+- Si no: regenerar con ModeladoCalcinadoYeso.m
+
+PROBLEMA: DMC genera valores NaN o Inf
+---------------------------------------
+CAUSAS:
+1. Matriz DMC mal condicionada
+2. Pesos muy desbalanceados
+3. Predicciones explosivas
+
+SOLUCIONES:
+- Verificar eqce_Du > 1e-7 (regularización)
+- Balancear weights_y ≈ weights_u
+- Revisar factores de rotación Rf < 1
+
+PROBLEMA: LP siempre infactible
+--------------------------------
+DIAGNÓSTICO:
+>> arreglar_LP  % ejecutar script de diagnóstico
+
+SOLUCIONES:
+1. Límites inconsistentes:
+   Verificar: U_min < U_inicial < U_max
+   Verificar: Y_min < Y_esperado < Y_max
+   
+2. Restricciones muy ajustadas:
+   Ampliar rangos en limit_y
+   
+3. DU muy pequeño:
+   Aumentar limit_Du de 5 a 10 o 15
+
+# ============================================================================
+# 9. REFERENCIAS Y DOCUMENTACIÓN ADICIONAL
+# ============================================================================
+
+TEORÍA DE CONTROL PREDICTIVO:
+- Camacho, E. F., & Bordons, C. (2007). Model Predictive Control. 
+  Springer-Verlag.
+  
+- Qin, S. J., & Badgwell, T. A. (2003). A survey of industrial model 
+  predictive control technology. Control Engineering Practice, 11(7), 733-764.
+
+OPTIMIZACIÓN LP EN CONTROL:
+- Rao, C. V., & Rawlings, J. B. (2000). Linear programming and model 
+  predictive control. Journal of Process Control, 10(2), 283-296.
+
+IMPLEMENTACIÓN DMC:
+- Cutler, C. R., & Ramaker, B. L. (1980). Dynamic matrix control - 
+  A computer control algorithm. AIChE National Meeting.
+
+MATLAB DOCUMENTATION:
+- Control System Toolbox: tf, c2d, step, ss
+- Optimization Toolbox: linprog
+- Simulink: S-Function, Discrete blocks
+
+# ============================================================================
+# 10. CONTACTO Y SOPORTE
+# ============================================================================
+
+Para preguntas, reportar bugs o sugerencias:
+- Revisar primero la sección TROUBLESHOOTING
+- Ejecutar script de diagnóstico: arreglar_LP.m
+- Verificar versiones: MATLAB R2020a o superior
+
+ARCHIVOS DE LOG:
+Al simular, revisar Command Window para warnings y errores detallados.
+
+# ============================================================================
+# FIN DEL MANUAL
+# ============================================================================
